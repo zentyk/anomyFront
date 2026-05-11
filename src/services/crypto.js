@@ -50,3 +50,19 @@ export const decryptMessage = async (emojiCipher, keyBase64) => {
     throw error;
   }
 };
+
+// Extractor de hash de URL (Ej: #match=123-BASE64KEY)
+export const parseMatchHash = () => {
+  const hash = window.location.hash;
+  if (hash && hash.startsWith('#match=')) {
+    const data = hash.substring(7); // Remover '#match='
+    const separatorIndex = data.indexOf('-');
+    
+    if (separatorIndex !== -1) {
+      const roomId = data.substring(0, separatorIndex);
+      const keyBase64 = data.substring(separatorIndex + 1);
+      return { roomId, keyBase64 };
+    }
+  }
+  return null;
+};

@@ -41,7 +41,7 @@
 </template>
 
 <script setup>
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import { generateSecureKeyBase64, encryptMessage, decryptMessage, setupWasm } from '../services/crypto';
 
 const currentKey = ref('');
@@ -55,19 +55,52 @@ const generateKey = async () => {
     error.value = '';
     await setupWasm(); // Inicializa el Wasm la primera vez
     currentKey.value = generateSecureKeyBase64();
-    encryptedText.value = '';
-    decryptedText.value = '';
+    // Forzar el cifrado inicial del texto por defecto
+    if (plainText.value) {
+      encryptedText.value = await encryptMessage(plainText.value, currentKey.value);
+    }
   } catch (e) {
     error.value = `Error de Wasm: ${e.message || e}`;
   }
 };
 
+// Magia en Tiempo Real: Escuchamos cada cambio de tecla en el texto plano
+watch(plainText, async (newText) => {
+  if (!newText || !currentKey.value) {
+    encryptedText.value = '';
+    decryptedText.value = '';
+    return;
+  }
+  try {
+    error.value = '';
+    // Cifra tan rápido como escribes
+    encryptedText.value = await encryptMessage(newText, currentKey.value);
+  } catch (e) {
+    error.value = `Error al cifrar: ${e.message || e}`;
+  }
+});
+
+// Y también si se modifica el ciphertext manualmente, lo desciframos en tiempo real
+watch(encryptedText, async (newCipher) => {
+  if (!newCipher || !currentKey.value) {
+    decryptedText.value = '';
+    return;
+  }
+  try {
+    error.value = '';
+    decryptedText.value = await decryptMessage(newCipher, currentKey.value);
+  } catch (e) {
+    // Es normal que falle mientras escribes emojis manualmente si el padding no está completo
+    decryptedText.value = '...'; 
+  }
+});
+
 const testEncrypt = async () => {
+  // Ahora el botón es opcional gracias al tiempo real, pero lo dejamos
   if (!plainText.value) return;
   try {
     error.value = '';
     encryptedText.value = await encryptMessage(plainText.value, currentKey.value);
-    decryptedText.value = '';
   } catch (e) {
     error.value = `Error al cifrar: ${e.message || e}`;
   }

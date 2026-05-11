@@ -2,7 +2,20 @@
   <div class="chat-container slide-up">
     <header class="chat-header">
       <div class="status-indicator"></div>
-      <h2>Conectado de forma segura</h2>
+      <h2>Sala Segura</h2>
+      <button class="icon-btn" @click="showRealText = !showRealText" :title="showRealText ? 'Ocultar texto' : 'Mostrar texto real'">
+        <svg v-if="showRealText" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+        <svg v-else viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
+      </button>
+      <button class="icon-btn" @click="shareRoom" title="Copiar enlace de invitación">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="18" cy="5" r="3"></circle>
+          <circle cx="6" cy="12" r="3"></circle>
+          <circle cx="18" cy="19" r="3"></circle>
+          <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+          <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+        </svg>
+      </button>
       <button class="close-btn" @click="$emit('close-chat')">✕</button>
     </header>
 
@@ -12,7 +25,10 @@
         :key="index"
         :class="['message', msg.sender === 'me' ? 'sent' : msg.sender === 'system' ? 'system' : 'received']"
       >
-        <div class="bubble">{{ msg.text }}</div>
+        <div class="bubble">
+          <template v-if="msg.sender === 'system'">{{ msg.text }}</template>
+          <template v-else>{{ showRealText ? msg.text : msg.emojis }}</template>
+        </div>
         <div class="time" v-if="msg.sender !== 'system'">{{ msg.time }}</div>
       </div>
       <div v-if="isTyping" class="message received typing">
@@ -39,9 +55,9 @@
 </template>
 
 <script setup>
-import { ref, onMounted, nextTick } from 'vue';
-import { encryptMessage, decryptMessage } from '../services/crypto';
-import { socketService } from '../services/socket';
+import { ref, onMounted, onUnmounted, nextTick } from 'vue';
+import { encryptMessage, decryptMessage, parseMatchHash, generateSecureKeyBase64 } from '../services/crypto';
+import { useSocket } from '../services/socket';
 
 const emit = defineEmits(['close-chat']);
 
@@ -49,6 +65,11 @@ const messages = ref([]);
 const newMessage = ref('');
 const messagesArea = ref(null);
 const isTyping = ref(false);
+const showRealText = ref(true);
+
+const { isConnected, connect, sendMessage: sendWsMessage, disconnect } = useSocket();
+let currentKey = '';
+let currentRoom = '';
 
 const formatTime = () => {
   const now = new Date();
@@ -62,61 +83,41 @@ const scrollToBottom = async () => {
   }
 };
 
-const sendMessage = async () => {
-  const text = newMessage.value.trim();
-  if (!text) return;
-
-  // Add to UI
-  messages.value.push({
-    text: text,
-    sender: 'me',
-    time: formatTime()
-  });
-  
-  newMessage.value = '';
-  scrollToBottom();
-
-  // Conseguir llave de sesión o usar un fallback VÁLIDO de 32 bytes en Base64
-  let key = sessionStorage.getItem('crypto_key');
-  if (!key) {
-    key = btoa(String.fromCharCode.apply(null, new Uint8Array(32))); 
-  }
-  
+const shareRoom = async () => {
+  const url = `${window.location.origin}${window.location.pathname}#match=${currentRoom}-${currentKey}`;
   try {
-    const encrypted = await encryptMessage(text, key);
-    socketService.send(encrypted);
-
-    // Mock receive after 2 seconds
-    isTyping.value = true;
-    scrollToBottom();
-    
-    setTimeout(async () => {
-      isTyping.value = false;
-      
-      try {
-        // En lugar de usar emojis estáticos inválidos, vamos a cifrar una respuesta real
-        // usando la librería Wasm para que el descifrado posterior funcione perfectamente.
-        const respuesta = "¡Hola! He recibido tu mensaje de forma segura. 😎";
-        const mockReceivedCrypted = await encryptMessage(respuesta, key);
-        
-        // Ahora simulamos que recibimos este ciphertext válido y lo desciframos
-        const decrypted = await decryptMessage(mockReceivedCrypted, key);
-        messages.value.push({
-          text: decrypted,
-          sender: 'other',
-          time: formatTime()
-        });
-      } catch(err) {
-        messages.value.push({
-          text: `[Error de Wasm al descifrar el mock: ${err.message || err}]`,
-          sender: 'system'
-        });
-      }
-      scrollToBottom();
-    }, 2000);
-  } catch (error) {
+    await navigator.clipboard.writeText(url);
     messages.value.push({
-      text: `[Error de cifrado: ${error.message || error}]`,
+      text: '¡Enlace de invitación copiado al portapapeles! Compártelo por fuera.',
+      sender: 'system',
+      time: formatTime()
+    });
+  } catch (err) {
+    messages.value.push({
+      text: `Copia tu enlace manualmente: ${url}`,
+      sender: 'system',
+      time: formatTime()
+    });
+  }
+  scrollToBottom();
+};
+
+// Handler para mensajes entrantes por WebSocket
+const handleIncomingMessage = async (emojis) => {
+  isTyping.value = false;
+  try {
+    // Descifrar usando Wasm
+    const decrypted = await decryptMessage(emojis, currentKey);
+    messages.value.push({
+      text: decrypted,
+      emojis: emojis,
+      sender: 'other',
+      time: formatTime()
+    });
+    scrollToBottom();
+  } catch (err) {
+    messages.value.push({
+      text: `[Error Wasm al descifrar mensaje recibido: ${err.message || err}]`,
       sender: 'system'
     });
     scrollToBottom();
@@ -124,13 +125,82 @@ const sendMessage = async () => {
 };
 
 onMounted(() => {
-  // Welcome message
+  // Intentar extraer room_id y key de la URL o session
+  const matchData = parseMatchHash();
+  
+  if (matchData) {
+    currentRoom = matchData.roomId;
+    currentKey = matchData.keyBase64;
+    sessionStorage.setItem('room_id', currentRoom);
+    sessionStorage.setItem('crypto_key', currentKey);
+    window.history.replaceState(null, null, ' '); // Ocultar hash
+  } else {
+    currentRoom = sessionStorage.getItem('room_id');
+    currentKey = sessionStorage.getItem('crypto_key');
+  }
+
+  // Si no existe, simulamos la "creación de sala"
+  if (!currentRoom || !currentKey) {
+    currentRoom = "room_" + Math.random().toString(36).substring(2, 9);
+    currentKey = generateSecureKeyBase64();
+    sessionStorage.setItem('room_id', currentRoom);
+    sessionStorage.setItem('crypto_key', currentKey);
+    
+    messages.value.push({
+      text: `Has creado una sala. Tu enlace sería: #match=${currentRoom}-${currentKey.substring(0, 5)}...`,
+      sender: 'system'
+    });
+  }
+
   messages.value.push({
-    text: 'Chat seguro iniciado. Todo está cifrado end-to-end.',
+    text: `Conectando a la sala segura ${currentRoom}...`,
     sender: 'system',
     time: formatTime()
   });
+
+  // Conectar el WebSocket real
+  connect(currentRoom, handleIncomingMessage);
 });
+
+onUnmounted(() => {
+  disconnect(); // Limpiar conexión al salir del chat
+});
+
+const sendMessage = async () => {
+  const text = newMessage.value.trim();
+  if (!text) return;
+
+  if (!isConnected.value) {
+    messages.value.push({ text: '[Error: WebSocket no conectado]', sender: 'system' });
+    scrollToBottom();
+    return;
+  }
+
+  // 1. Cifrar el texto plano usando libanomy Wasm PRIMERO
+  try {
+    const emojis = await encryptMessage(text, currentKey);
+    
+    // 2. Mostrar localmente
+    messages.value.push({
+      text: text,
+      emojis: emojis,
+      sender: 'me',
+      time: formatTime()
+    });
+    
+    newMessage.value = '';
+    scrollToBottom();
+
+    // 3. Enviar el resultado cifrado (emojis) a través de WebSockets
+    sendWsMessage(emojis);
+  } catch (error) {
+    messages.value.push({
+      text: `[Error Wasm al cifrar mensaje: ${error.message || error}]`,
+      sender: 'system'
+    });
+    scrollToBottom();
+  }
+};
 </script>
 
 <style scoped>
@@ -183,18 +253,31 @@ onMounted(() => {
   color: #cbd5e1;
 }
 
-.close-btn {
+.icon-btn, .close-btn {
   background: none;
   border: none;
   color: #94a3b8;
-  font-size: 1.2rem;
   cursor: pointer;
-  padding: 5px;
-  transition: color 0.2s;
+  padding: 8px;
+  transition: color 0.2s, transform 0.1s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
 }
 
-.close-btn:hover {
+.close-btn {
+  font-size: 1.2rem;
+  margin-left: 5px;
+}
+
+.icon-btn:hover, .close-btn:hover {
   color: #f8fafc;
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.icon-btn:active, .close-btn:active {
+  transform: scale(0.9);
 }
 
 .messages-area {
