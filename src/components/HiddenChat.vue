@@ -1,22 +1,26 @@
 <template>
-  <div class="chat-container slide-up">
+  <div class="chat-container">
     <header class="chat-header">
       <div class="status-indicator"></div>
-      <h2>Sala Segura</h2>
-      <button class="icon-btn" @click="showRealText = !showRealText" :title="showRealText ? 'Ocultar texto' : 'Mostrar texto real'">
+      <h2>Anomy</h2>
+      <button class="icon-btn" @click="showRealText = !showRealText" :title="showRealText ? 'Hide text' : 'Show real text'">
         <svg v-if="showRealText" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
         <svg v-else viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
       </button>
-      <button class="icon-btn" @click="shareRoom" title="Copiar enlace de invitación">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="18" cy="5" r="3"></circle>
-          <circle cx="6" cy="12" r="3"></circle>
-          <circle cx="18" cy="19" r="3"></circle>
-          <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
-          <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
-        </svg>
-      </button>
-      <button class="close-btn" @click="$emit('close-chat')">✕</button>
+      <div class="share-wrapper">
+        <button class="icon-btn" @click="shareRoom" title="Copy invitation link">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="18" cy="5" r="3"></circle>
+            <circle cx="6" cy="12" r="3"></circle>
+            <circle cx="18" cy="19" r="3"></circle>
+            <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+            <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+          </svg>
+        </button>
+        <div v-if="showShareTooltip" class="tooltip">
+          you are already connected, now share and chat
+        </div>
+      </div>
     </header>
 
     <div class="messages-area" ref="messagesArea">
@@ -41,7 +45,7 @@
         type="text" 
         v-model="newMessage" 
         @keyup.enter="sendMessage"
-        placeholder="Mensaje cifrado..."
+        placeholder="Encrypted message..."
         autocomplete="off"
       />
       <button class="send-btn" @click="sendMessage" :disabled="!newMessage.trim()">
@@ -55,19 +59,21 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, nextTick } from 'vue';
+import { ref, watch, onMounted, onUnmounted, nextTick } from 'vue';
 import { encryptMessage, decryptMessage, parseMatchHash, generateSecureKeyBase64 } from '../services/crypto';
 import { useSocket } from '../services/socket';
 
-const emit = defineEmits(['close-chat']);
 
 const messages = ref([]);
 const newMessage = ref('');
 const messagesArea = ref(null);
 const isTyping = ref(false);
 const showRealText = ref(true);
+const showShareTooltip = ref(false);
+let tooltipShownOnce = false;
 
 const { isConnected, connect, sendMessage: sendWsMessage, disconnect } = useSocket();
+
 let currentKey = '';
 let currentRoom = '';
 
@@ -88,13 +94,13 @@ const shareRoom = async () => {
   try {
     await navigator.clipboard.writeText(url);
     messages.value.push({
-      text: '¡Enlace de invitación copiado al portapapeles! Compártelo por fuera.',
+      text: 'Invitation link copied to clipboard! Share it externally.',
       sender: 'system',
       time: formatTime()
     });
   } catch (err) {
     messages.value.push({
-      text: `Copia tu enlace manualmente: ${url}`,
+      text: `Copy your link manually: ${url}`,
       sender: 'system',
       time: formatTime()
     });
@@ -117,7 +123,7 @@ const handleIncomingMessage = async (emojis) => {
     scrollToBottom();
   } catch (err) {
     messages.value.push({
-      text: `[Error Wasm al descifrar mensaje recibido: ${err.message || err}]`,
+      text: `[Wasm error decrypting received message: ${err.message || err}]`,
       sender: 'system'
     });
     scrollToBottom();
@@ -147,19 +153,30 @@ onMounted(() => {
     sessionStorage.setItem('crypto_key', currentKey);
     
     messages.value.push({
-      text: `Has creado una sala. Tu enlace sería: #match=${currentRoom}-${currentKey.substring(0, 5)}...`,
+      text: `You created a room. Your link is: #match=${currentRoom}-${currentKey.substring(0, 5)}...`,
       sender: 'system'
     });
   }
 
   messages.value.push({
-    text: `Conectando a la sala segura ${currentRoom}...`,
+    text: `Connecting to anomynous room ${currentRoom}...`,
     sender: 'system',
     time: formatTime()
   });
 
   // Conectar el WebSocket real
   connect(currentRoom, handleIncomingMessage);
+
+  // Trigger the tooltip shortly after mount
+  setTimeout(() => {
+    if (!tooltipShownOnce) {
+      tooltipShownOnce = true;
+      showShareTooltip.value = true;
+      setTimeout(() => {
+        showShareTooltip.value = false;
+      }, 5000);
+    }
+  }, 1000);
 });
 
 onUnmounted(() => {
@@ -171,7 +188,7 @@ const sendMessage = async () => {
   if (!text) return;
 
   if (!isConnected.value) {
-    messages.value.push({ text: '[Error: WebSocket no conectado]', sender: 'system' });
+    messages.value.push({ text: '[Error: WebSocket not connected]', sender: 'system' });
     scrollToBottom();
     return;
   }
@@ -195,7 +212,7 @@ const sendMessage = async () => {
     sendWsMessage(emojis);
   } catch (error) {
     messages.value.push({
-      text: `[Error Wasm al cifrar mensaje: ${error.message || error}]`,
+      text: `[Wasm error encrypting message: ${error.message || error}]`,
       sender: 'system'
     });
     scrollToBottom();
@@ -209,7 +226,7 @@ const sendMessage = async () => {
   flex-direction: column;
   width: 100%;
   height: 100vh;
-  background-color: #0f172a; /* Slate 900 */
+  background-color: #050000; /* Almost Black */
   color: #f8fafc;
   position: absolute;
   top: 0;
@@ -217,31 +234,23 @@ const sendMessage = async () => {
   z-index: 100;
 }
 
-.slide-up {
-  animation: slideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-@keyframes slideUp {
-  from { transform: translateY(100%); opacity: 0; }
-  to { transform: translateY(0); opacity: 1; }
-}
 
 .chat-header {
   display: flex;
   align-items: center;
   padding: 15px 20px;
-  background-color: #1e293b; /* Slate 800 */
-  border-bottom: 1px solid #334155;
-  box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+  background-color: #0a0000; /* Very dark red/black */
+  border-bottom: 1px solid #3f0000; /* Dark red border */
+  box-shadow: 0 2px 10px rgba(0,0,0,0.5);
 }
 
 .status-indicator {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background-color: #10b981; /* Emerald 500 */
+  background-color: #dc2626; /* Red 600 */
   margin-right: 12px;
-  box-shadow: 0 0 8px #10b981;
+  box-shadow: 0 0 8px #dc2626;
 }
 
 .chat-header h2 {
@@ -253,7 +262,7 @@ const sendMessage = async () => {
   color: #cbd5e1;
 }
 
-.icon-btn, .close-btn {
+.icon-btn {
   background: none;
   border: none;
   color: #94a3b8;
@@ -266,18 +275,51 @@ const sendMessage = async () => {
   border-radius: 50%;
 }
 
-.close-btn {
-  font-size: 1.2rem;
-  margin-left: 5px;
-}
-
-.icon-btn:hover, .close-btn:hover {
+.icon-btn:hover {
   color: #f8fafc;
   background-color: rgba(255, 255, 255, 0.1);
 }
 
-.icon-btn:active, .close-btn:active {
+.icon-btn:active {
   transform: scale(0.9);
+}
+
+.share-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.tooltip {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 10px;
+  background-color: #dc2626;
+  color: white;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+  z-index: 999;
+  pointer-events: none;
+  animation: popIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.tooltip::before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  right: 14px;
+  border-width: 0 6px 6px 6px;
+  border-style: solid;
+  border-color: transparent transparent #dc2626 transparent;
+}
+
+@keyframes popIn {
+  from { opacity: 0; transform: translateY(-10px) scale(0.9); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 .messages-area {
@@ -287,7 +329,7 @@ const sendMessage = async () => {
   display: flex;
   flex-direction: column;
   gap: 15px;
-  background: url('data:image/svg+xml;utf8,<svg width="40" height="40" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg"><path d="M0 0h40v40H0V0zm20 20h20v20H20V20zM0 20h20v20H0V20z" fill="%231e293b" fill-opacity="0.4" fill-rule="evenodd"/></svg>');
+  background: url('data:image/svg+xml;utf8,<svg width="40" height="40" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg"><path d="M0 0h40v40H0V0zm20 20h20v20H20V20zM0 20h20v20H0V20z" fill="%231a0000" fill-opacity="0.6" fill-rule="evenodd"/></svg>');
 }
 
 .message {
@@ -324,24 +366,25 @@ const sendMessage = async () => {
 }
 
 .sent .bubble {
-  background-color: #3b82f6; /* Blue 500 */
+  background-color: #7f1d1d; /* Dark Red */
   color: white;
   border-bottom-right-radius: 4px;
 }
 
 .received .bubble {
-  background-color: #334155; /* Slate 700 */
+  background-color: #1c1917; /* Very Dark Stone/Blackish */
   color: #f8fafc;
   border-bottom-left-radius: 4px;
+  border: 1px solid #3f0000;
 }
 
 .system .bubble {
   background-color: transparent;
-  color: #94a3b8;
+  color: #dc2626;
   font-size: 0.8rem;
   text-align: center;
   box-shadow: none;
-  border: 1px solid #334155;
+  border: 1px solid #3f0000;
   border-radius: 12px;
   padding: 4px 12px;
 }
@@ -354,10 +397,11 @@ const sendMessage = async () => {
 }
 
 .typing .bubble {
-  background-color: #334155;
+  background-color: #1c1917;
   color: #cbd5e1;
   font-weight: bold;
   letter-spacing: 2px;
+  border: 1px solid #3f0000;
 }
 
 @keyframes fadeIn {
@@ -368,15 +412,15 @@ const sendMessage = async () => {
 .input-area {
   display: flex;
   padding: 15px;
-  background-color: #1e293b;
-  border-top: 1px solid #334155;
+  background-color: #0a0000;
+  border-top: 1px solid #3f0000;
   gap: 10px;
 }
 
 input {
   flex: 1;
-  background-color: #0f172a;
-  border: 1px solid #334155;
+  background-color: #000000;
+  border: 1px solid #3f0000;
   color: white;
   border-radius: 24px;
   padding: 12px 20px;
@@ -386,11 +430,11 @@ input {
 }
 
 input:focus {
-  border-color: #3b82f6;
+  border-color: #dc2626; /* Red focus */
 }
 
 .send-btn {
-  background-color: #3b82f6;
+  background-color: #991b1b; /* Red bg */
   color: white;
   border: none;
   border-radius: 50%;
@@ -404,7 +448,7 @@ input:focus {
 }
 
 .send-btn:hover:not(:disabled) {
-  background-color: #2563eb;
+  background-color: #b91c1c; /* Lighter red hover */
 }
 
 .send-btn:active:not(:disabled) {
@@ -412,8 +456,8 @@ input:focus {
 }
 
 .send-btn:disabled {
-  background-color: #475569;
-  color: #94a3b8;
+  background-color: #2c0b0b;
+  color: #7f1d1d;
   cursor: not-allowed;
 }
 </style>
